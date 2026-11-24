@@ -1369,6 +1369,28 @@ _MONEY_SIGNAL = re.compile(
 )
 
 
+# Vendor invoice / statement page: needs at least two distinct invoice-face markers so a
+# stray word ("Total") on a check stub never qualifies. Money tokens are expected on an
+# invoice, so this is consulted before the money-token rule (step 4 of detect_non_check_document).
+_INVOICE_MARKERS = [
+    re.compile(r"\bINVOICE\b", re.IGNORECASE),
+    re.compile(r"\bSUBTOTAL\b", re.IGNORECASE),
+    re.compile(r"\bAMOUNT\s+DUE\b", re.IGNORECASE),
+    re.compile(r"\bBILL\s+TO\b", re.IGNORECASE),
+    re.compile(r"\bREMIT\s+TO\b", re.IGNORECASE),
+    re.compile(r"\bSHIP\s+TO\b", re.IGNORECASE),
+    re.compile(r"\bTERMS\b", re.IGNORECASE),
+    re.compile(r"\bPAYMENT\s+SLIP\b|\bREMITTANCE\s+SLIP\b", re.IGNORECASE),
+]
+
+
+def _looks_like_invoice(page_texts) -> bool:
+    for _, txt, _ in page_texts:
+        if txt and sum(1 for pat in _INVOICE_MARKERS if pat.search(txt)) >= 3:
+            return True
+    return False
+
+
 def _has_strong_check_signal(page_text: str) -> bool:
     return bool(page_text and _STRONG_CHECK_SIGNALS.search(page_text))
 
@@ -1394,6 +1416,9 @@ def detect_non_check_document(tif_path: Path) -> str | None:
     4. A real money token ("$1,250", "250.00") or a weak check-face cue (BANK, MEMO,
        "Security Features", "Details on Back", 9-digit routing) anywhere -> None (could
        be a check with an unreadable pay line; leave Needs Human).
+    4b. Before step 4: an invoice/statement page (3+ invoice markers: INVOICE, SUBTOTAL,
+       AMOUNT DUE, BILL TO, REMIT TO, SHIP TO, TERMS, remittance slip) with no weak check
+       cue on any page -> "vendor invoice / statement only, no check image".
     5. Otherwise (no payee line, no check markers, no money amount) -> "no check image".
        Zip codes, street numbers, dates and PO boxes are NOT money, so a mailed
        letter or envelope with no check lands here and clears itself.
@@ -1413,6 +1438,11 @@ def detect_non_check_document(tif_path: Path) -> str | None:
     for pattern, label in _NON_CHECK_DOCUMENT_PATTERNS:
         if pattern.search(full_doc):
             return label
+    # Invoice/statement (and envelope) with no check-face cue on any page: not a check.
+    if _looks_like_invoice(page_texts) and not any(
+        _WEAK_CHECK_SIGNALS.search(txt or "") for _, txt, _ in page_texts
+    ):
+        return "vendor invoice / statement only, no check image"
     if any(_has_money_signal(txt) for _, txt, _ in page_texts):
         return None
     return "no check image (no payee line, no check markers, no money amount)"
