@@ -1428,11 +1428,15 @@ def detect_non_check_document(tif_path: Path) -> str | None:
     page_texts, ocr_err, _ = ocr_tif_pages(tif_path)
     if ocr_err:
         return None
+    full_doc = "\n".join(t for _, t, _ in page_texts)
+    # Printed disclaimer wins over the layout: EFT remittance advices reuse a check-like
+    # "PAY ... TO THE ORDER OF" block but say "THIS IS NOT A CHECK" on the face.
+    if re.search(r"\bTHIS\s+IS\s+NOT\s+A\s+CHECK\b", full_doc, re.IGNORECASE):
+        return "EFT/remittance advice (printed 'THIS IS NOT A CHECK'), not a physical check"
     if any(_pay_anchor_present(txt) for _, txt, _ in page_texts):
         return None
     if any(_has_strong_check_signal(txt) for _, txt, _ in page_texts):
         return None
-    full_doc = "\n".join(t for _, t, _ in page_texts)
     if not full_doc.strip():
         return None
     for pattern, label in _NON_CHECK_DOCUMENT_PATTERNS:
